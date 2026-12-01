@@ -1,0 +1,32 @@
+# Perfil de pruebas con Kafka embebido de 1 broker: los tópicos del sistema son los mismos de application.yml
+# pero con factor de replicación 1 (y min.insync.replicas 1). El factor 3 se verifica contra el clúster
+# de 3 brokers de docker compose (ver README).
+pedidos360:
+  kafka-admin:
+    topics:
+      - name: pedidos360.pedidos.eventos
+        partitions: 3
+        replication-factor: 1
+        configs:
+          cleanup.policy: delete
+          retention.ms: "604800000"
+          min.insync.replicas: "1"
+      - name: pedidos360.inventario.stock
+        partitions: 3
+        replication-factor: 1
+        configs:
+          cleanup.policy: compact
+          min.compaction.lag.ms: "3600000"
+          min.insync.replicas: "1"
+      - name: pedidos360.pedidos.eventos.DLT
+        partitions: 3
+        replication-factor: 1
+        configs:
+          cleanup.policy: delete
+          retention.ms: "1209600000"
+      - name: pedidos360.inventario.stock.DLT
+        partitions: 3
+        replication-factor: 1
+        configs:
+          cleanup.policy: delete
+          retention.ms: "1209600000"

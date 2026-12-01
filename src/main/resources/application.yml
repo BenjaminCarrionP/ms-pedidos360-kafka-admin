@@ -1,0 +1,101 @@
+server:
+  port: ${PORT:8085}
+
+spring:
+  application:
+    name: ms-pedidos360-kafka-admin
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092,localhost:9093,localhost:9094}
+    client-id: ms-pedidos360-kafka-admin
+    admin:
+      # Al arrancar crea los tópicos declarados más abajo y, si ya existen, ajusta su configuración a la
+      # versionada aquí (infraestructura como código). Sin brokers, el servicio arranca igual y responde 503.
+      auto-create: true
+      modify-topic-configs: true
+      fail-fast: false
+      operation-timeout: 15s
+      properties:
+        request.timeout.ms: 10000
+        default.api.timeout.ms: 15000
+    # Productor para mensajes de prueba (POST /api/kafka/topics/{name}/messages): key y value como texto.
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 5000
+        delivery.timeout.ms: 15000
+        request.timeout.ms: 10000
+
+pedidos360:
+  kafka-admin:
+    operation-timeout: 15s
+    # Tópicos del sistema: se crean al arrancar con esta configuración y la API no permite eliminarlos.
+    # Los dos tópicos de negocio tienen 3 particiones (hasta 3 consumidores en paralelo por grupo) y 3 réplicas
+    # (uno en cada broker: el clúster tolera la caída de un broker sin perder datos ni disponibilidad, porque
+    # min.insync.replicas=2 y los productores usan acks=all).
+    topics:
+      # Ciclo de vida de los pedidos (key = orderId). Es un registro de hechos: se borran por antigüedad.
+      - name: pedidos360.pedidos.eventos
+        partitions: 3
+        replication-factor: 3
+        configs:
+          cleanup.policy: delete
+          retention.ms: "604800000"        # 7 días: margen para reprocesar (reportería/auditoría) tras una falla
+          min.insync.replicas: "2"
+          compression.type: producer       # se guarda como lo comprimió el productor (lz4)
+          segment.ms: "86400000"           # un segmento por día: la retención borra días completos
+      # Estado de inventario por producto (key = productId). Compactado: se conserva el último evento de cada
+      # producto para siempre (es la foto actual del stock), y los anteriores se limpian por compactación.
+      - name: pedidos360.inventario.stock
+        partitions: 3
+        replication-factor: 3
+        configs:
+          cleanup.policy: compact
+          min.compaction.lag.ms: "3600000"  # 1 h sin compactar: los consumidores alcanzan a leer cada cambio
+          delete.retention.ms: "86400000"   # los tombstones (producto eliminado) se conservan 1 día
+          segment.ms: "3600000"             # segmentos de 1 h: la compactación actúa sobre segmentos cerrados
+          min.cleanable.dirty.ratio: "0.1"
+          min.insync.replicas: "2"
+          compression.type: producer
+      # Dead Letter Topics: aquí terminan los eventos que un consumidor no pudo procesar (JSON inválido, datos
+      # que no cumplen el contrato o errores que persisten tras los reintentos). Igual número de particiones
+      # que su tópico de origen (el recuperador conserva la partición) y retención larga para investigar.
+      - name: pedidos360.pedidos.eventos.DLT
+        partitions: 3
+        replication-factor: 3
+        configs:
+          cleanup.policy: delete
+          retention.ms: "1209600000"       # 14 días
+          min.insync.replicas: "2"
+      - name: pedidos360.inventario.stock.DLT
+        partitions: 3
+        replication-factor: 3
+        configs:
+          cleanup.policy: delete
+          retention.ms: "1209600000"
+          min.insync.replicas: "2"
+    # Configuraciones de tópico que la API permite fijar o modificar (el resto queda con el valor del broker).
+    allowed-configs:
+      - cleanup.policy
+      - retention.ms
+      - retention.bytes
+      - min.insync.replicas
+      - segment.ms
+      - segment.bytes
+      - max.message.bytes
+      - compression.type
+      - min.compaction.lag.ms
+      - max.compaction.lag.ms
+      - delete.retention.ms
+      - min.cleanable.dirty.ratio
+    max-partitions: 50
+    max-peek-messages: 50
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
